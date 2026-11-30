@@ -37,6 +37,7 @@ $userWritableRoots = @(
     $env:PUBLIC
 ) | Where-Object { $_ } | ForEach-Object { $_.TrimEnd('\') }
 
+# Review common persistence locations. These are inventory signals, not malware verdicts.
 $runKeyPaths = @(
     'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run',
     'HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce',
@@ -67,6 +68,7 @@ foreach ($folder in $startupFolders) {
     }
 }
 
+# Report processes in common user-writable locations if their signature is not valid.
 foreach ($process in Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object { $_.ExecutablePath }) {
     $processPath = $process.ExecutablePath
     $isUserWritable = $false
@@ -86,11 +88,51 @@ foreach ($process in Get-CimInstance Win32_Process -ErrorAction Stop | Where-Obj
     }
 }
 
+# Inventory antivirus products registered with Windows Security Center. This does not
+# invoke vendor products or imply that a provider is active or healthy.
+try {
+    $avProducts = Get-CimInstance -Namespace 'root/SecurityCenter2' -ClassName AntiVirusProduct -ErrorAction Stop
+    foreach ($product in $avProducts) {
+        $findings.Add((Add-Finding -Category 'Security product inventory' -Name $product.displayName -Location $product.pathToSignedProductExe -Details 'Registered with Windows Security Center; verify protection and update status in the vendor application.'))
+    }
+} catch {
+    $findings.Add((Add-Finding -Category 'Security product inventory' -Name 'Inventory unavailable' -Location 'root/SecurityCenter2' -Details 'Windows Security Center antivirus inventory is unavailable on this Windows edition or could not be queried.'))
+}
+
+# Read-only status check for Windows virtualization-based security (VBS) and
+# configured security services. This is not a kernel scan or driver inspection.
+try {
+    $deviceGuard = Get-CimInstance -Namespace 'root/Microsoft/Windows/DeviceGuard' -ClassName Win32_DeviceGuard -ErrorAction Stop
+    $vbsStatus = switch ([int]$deviceGuard.VirtualizationBasedSecurityStatus) {
+        0 { 'Not enabled' }
+        1 { 'Enabled but not running' }
+        2 { 'Running' }
+        default { "Unknown status ($($deviceGuard.VirtualizationBasedSecurityStatus))" }
+    }
+    $runningServices = @($deviceGuard.SecurityServicesRunning) -join ', '
+    $configuredServices = @($deviceGuard.SecurityServicesConfigured) -join ', '
+    $details = "VBS: $vbsStatus; security services running: $runningServices; configured: $configuredServices. This reports Windows configuration only."
+    $findings.Add((Add-Finding -Category 'Kernel security posture' -Name 'Windows Device Guard status' -Location 'root/Microsoft/Windows/DeviceGuard:Win32_DeviceGuard' -Details $details))
+} catch {
+    $findings.Add((Add-Finding -Category 'Kernel security posture' -Name 'Status unavailable' -Location 'Windows Device Guard' -Details 'VBS status could not be queried. This utility does not inspect kernel memory or install drivers.'))
+}
+
+# Local, non-unique-by-design host fingerprint for recording a review snapshot.
+# Intentionally excludes serial numbers, MAC addresses, usernames, and network data.
+try {
+    $os = Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop
+    $hostSnapshot = "OS: $($os.Caption); version: $($os.Version); build: $($os.BuildNumber); architecture: $($os.OSArchitecture)"
+    $findings.Add((Add-Finding -Category 'Local system fingerprint' -Name 'Basic host snapshot' -Location 'This computer' -Details $hostSnapshot))
+} catch {
+    $findings.Add((Add-Finding -Category 'Local system fingerprint' -Name 'Snapshot unavailable' -Location 'This computer' -Details 'Operating system details could not be queried.'))
+}
+
 Write-Output 'Anti-keylogger local review'
 Write-Output 'These checks are heuristic. Review findings before taking action; legitimate software may appear.'
+Write-Output 'No kernel driver inspection, network listener, remote fingerprinting, or automatic remediation is performed.'
 
 if ($findings.Count -eq 0) {
-    Write-Output 'No startup entries or unsigned user-writable-path processes were reported by these checks.'
+    Write-Output 'No findings were reported by these checks.'
 } else {
     $findings | Format-Table -Wrap -AutoSize | Out-String -Width 240 | Write-Output
 }
