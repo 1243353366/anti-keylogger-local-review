@@ -24,23 +24,28 @@ This utility does not invoke Malwarebytes or Norton scans. Their command-line in
 
 The review script does **not** load or install a kernel driver, inspect kernel memory, detect all rootkits, or provide kernel-level protection. It reports Windows VBS/Device Guard configuration when available. For protection, use supported Windows security features such as Memory integrity (HVCI) and Secure Boot through Windows Security/firmware settings, and keep Windows and trusted security products updated. Do not install an untrusted driver as an anti-keylogger measure.
 
-## Safe deception demo
+## Local deception and sinkhole testing
 
-`Safe-Local-Decoy.ps1` serves a static, fake informational page on `127.0.0.1` only. It is intended for local testing and demonstration; it cannot attract remote connections and does not attempt to exhaust or trap anyone's resources. It has request and runtime limits, does not read or store request bodies, query strings, headers, cookies, or credentials, and has no outbound networking behavior.
+Two separate loopback-only examples are provided:
+
+- `Safe-Local-Decoy.ps1` serves a fixed informational HTML page for local demonstrations.
+- `Local-Sinkhole.ps1` records limited HTTP request metadata and promptly returns a generic `204` response. It can help observe traffic from software you are testing **only after you have independently configured a controlled lab to direct that traffic to loopback**.
+
+The sinkhole binds only to `127.0.0.1`; it does not change DNS or the hosts file, forward traffic, inspect request bodies, store paths/query strings/cookies/authorization headers, or emulate a remote service. Its JSONL log contains the timestamp, method, client-provided Host header, and declared content length; protect and remove that log when no longer needed. Responses are immediate: this tool does not stall clients, consume their resources, or guarantee that a program believes an upload succeeded.
 
 ```powershell
-# Local only; stops after at most 20 requests or 60 seconds
-.\Safe-Local-Decoy.ps1
+# Start with default limits: 50 requests or 120 seconds
+.\Local-Sinkhole.ps1
 
-# Customize the local port and tighter run bounds
-.\Safe-Local-Decoy.ps1 -Port 8765 -MaxRequests 5 -MaxSeconds 20
+# Shorter, lower-volume test and explicit log location
+.\Local-Sinkhole.ps1 -Port 8766 -MaxRequests 10 -MaxSeconds 30 -LogPath .\sink-events.jsonl
 ```
 
-Do not change the listener to `0.0.0.0` or expose it to the Internet. This project intentionally does not implement a tarpit or resource-exhaustion behavior. For an authorized network deception lab, use a maintained honeypot in a dedicated isolated VM/network, restrict outbound traffic, use synthetic content, cap connections and retention, and follow applicable laws and organizational policies. Do not collect real credentials or use browser fingerprinting for covert tracking.
+Use only in an isolated VM/lab with systems and software you are authorized to test. Do not change the listener to `0.0.0.0` or expose it to the Internet. This project intentionally does not implement a resource-exhaustion tarpit, credential collection, domain redirection, certificate spoofing, or covert fingerprinting.
 
 ## HTTPS and HTML
 
-The local demo uses HTTP bound to loopback and serves fixed HTML with restrictive browser security headers. It does not provide TLS or accept user-supplied HTML. If you need a network-facing HTTPS lab, deploy it behind a properly configured TLS terminator in an isolated environment; do not disable certificate validation or reuse production credentials/certificates.
+The local examples use HTTP bound to loopback. The decoy serves fixed HTML with restrictive browser security headers; the sinkhole returns no content. Neither implements TLS nor accepts user-supplied HTML. For an authorized network-facing HTTPS lab, use a properly configured TLS terminator in an isolated environment, with test-only certificates and synthetic data; do not disable certificate validation or reuse production credentials/certificates.
 
 ## Usage
 
@@ -61,10 +66,10 @@ Only use `-BlockAddress` for addresses you independently confirmed should be blo
 
 - Windows PowerShell or PowerShell 7 on Windows
 - CIM and Authenticode access for the review script
-- .NET `HttpListener` support for the local decoy demo
+- .NET `HttpListener` support for local demos
 - Administrator privileges only for firewall changes
 - Microsoft Defender cmdlets for `-DefenderQuickScan`
 
 ## Safety
 
-The review script does not remove files or stop processes and does not modify startup entries. Firewall rules are the only persistent system changes, and they are created only when `-BlockAddress` is explicitly supplied. The decoy is a separate, temporary, loopback-only demo. Review findings independently before uninstalling, deleting, or blocking anything.
+The review script does not remove files or stop processes and does not modify startup entries. Firewall rules are the only persistent system changes, and they are created only when `-BlockAddress` is explicitly supplied. Local demos are separate, temporary, loopback-only tools. Review findings independently before uninstalling, deleting, or blocking anything.
